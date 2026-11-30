@@ -381,7 +381,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyScript
   bulletPrefab: {fileID: 1781003192850388995, guid: a36da3a0ff37696439636a28477290da, type: 3}
-  fireRate: 0.5
+  fireRate: 0.45
+  doubleShotSpread: 8
+  maxBulletsPerShot: 8
 --- !u!212 &1930686800
 SpriteRenderer:
   serializedVersion: 3
@@ -501,12 +503,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d560fe5248fd4ed42bc7a773dec35205, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Prototype2Manager
-  segmentCount: 5
+  segmentCount: 7
   headSize: 0.42
   segmentSize: 0.34
   segmentSpacing: 0.55
   climbSpeed: 5.5
   windowDamageRadius: 0.9
+  buildingCount: 8
+  buildingSpacing: 2.45
+  buildingWidthMin: 1.25
+  buildingWidthMax: 2.15
+  buildingHeightMin: 1.5
+  buildingHeightMax: 5.4
+  windowColumnSpacing: 0.42
+  windowRowSpacing: 0.55
   movementInterval: 0.03
   moveDistancePerAction: 0.5
   climbDistancePerAction: 0.25

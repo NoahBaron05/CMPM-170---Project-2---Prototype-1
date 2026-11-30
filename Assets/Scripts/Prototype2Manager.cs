@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
+using UnityEngine.SceneManagement;
+using UnityEditor.Analytics;
 
 public class Prototype2Manager : MonoBehaviour
 {
@@ -62,7 +64,7 @@ public class Prototype2Manager : MonoBehaviour
 
     private void Update()
     {
-        if (segments.Count == 0) return;
+        if (segments.Count <= 1) endGame();
 
         Vector2 direction = Vector2.zero;
 
@@ -375,7 +377,7 @@ public class Prototype2Manager : MonoBehaviour
     {
         // Keep the head alive because it owns the Rigidbody2D used by movement.
         if (segments.Count <= 1) return false;
-
+        
         int tailIndex = segments.Count - 1;
         Transform tail = segments[tailIndex];
         segments.RemoveAt(tailIndex);
@@ -387,6 +389,8 @@ public class Prototype2Manager : MonoBehaviour
             Destroy(joints[lastJointIndex].gameObject);
             joints.RemoveAt(lastJointIndex);
         }
+
+        segmentCount--;
 
         return true;
     }
@@ -406,5 +410,10 @@ public class Prototype2Manager : MonoBehaviour
         texture.Apply();
         // A 32-pixel circle at 32 PPU has a one-unit diameter before its transform scale is applied.
         return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+    }
+
+    private void endGame()
+    {
+        SceneManager.LoadScene("GameOverScene");
     }
 }
