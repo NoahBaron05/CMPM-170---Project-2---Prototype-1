@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Tiny, self-contained first prototype: builds a city and a controllable centipede at runtime.
@@ -9,6 +10,15 @@ using System.Collections;
 /// </summary>
 public class GameManager : MonoBehaviour
 {
+    private static Sprite sharedSquareSprite;
+    public static Sprite SharedSquareSprite
+    {
+        get
+        {
+            if (sharedSquareSprite == null) sharedSquareSprite = CreateSquareSprite();
+            return sharedSquareSprite;
+        }
+    }
     [Header("Centipede")]
     [Min(2)] public int segmentCount = 5;
     [Min(0.1f)] public float headSize = 0.42f;
@@ -43,6 +53,12 @@ public class GameManager : MonoBehaviour
     public float moveDistancePerAction = 0.5f;
     public float climbDistancePerAction = 0.25f;
 
+    [Header("Prototype 3 Airplanes")]
+    public bool enableAirplanes;
+    [Min(0.5f)] public float airplaneSpawnInterval = 5f;
+    [Min(0.5f)] public float airplaneSpeed = 3f;
+    [Min(0.2f)] public float airplaneFireInterval = 1.4f;
+
     [Header("Audio")]
     public AudioClip backgroundMusic;
     public AudioClip centipedeMovingSound;
@@ -56,6 +72,9 @@ public class GameManager : MonoBehaviour
     private float movementTimer;
     private AudioSource musicSource;
     private AudioSource movementSource;
+    private bool gameOver;
+
+    public bool IsGameOver => gameOver;
 
     private void Start()
     {
@@ -63,10 +82,21 @@ public class GameManager : MonoBehaviour
         BuildCamera();
         BuildCentipede();
         StartCoroutine(BuildCity());
+        if (enableAirplanes) StartCoroutine(SpawnAirplanes());
     }
 
     private void Update()
     {
+        if (gameOver)
+        {
+            if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
+            {
+                if (musicSource != null) musicSource.Stop();
+                SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            }
+            return;
+        }
+
         if (segments.Count == 0) return;
 
         Vector2 direction = Vector2.zero;
@@ -106,6 +136,20 @@ public class GameManager : MonoBehaviour
             movementTimer = 0f;
             PerformMovementAction(direction);
         }
+    }
+
+    private void OnGUI()
+    {
+        if (!gameOver) return;
+
+        GUIStyle style = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            fontSize = Mathf.Max(24, Screen.height / 16),
+            fontStyle = FontStyle.Bold,
+            normal = { textColor = Color.white }
+        };
+        GUI.Label(new Rect(0f, 0f, Screen.width, Screen.height), "Press R to Restart", style);
     }
 
     private void SetupAudio()
@@ -393,6 +437,12 @@ public class GameManager : MonoBehaviour
             segments.Add(segment.transform);
             path.Add(segment.transform.position);
 
+            if (i > 0)
+            {
+                CircleCollider2D segmentCollider = segment.AddComponent<CircleCollider2D>();
+                segmentCollider.isTrigger = true;
+            }
+
             if (i == 0)
             {
                 // Move the head through physics so the building colliders can guide it up walls and roofs.
@@ -420,6 +470,68 @@ public class GameManager : MonoBehaviour
             line.sortingOrder = 1;
             joints.Add(line);
         }
+    }
+
+    private IEnumerator SpawnAirplanes()
+    {
+        while (true)
+        {
+            yield return new WaitForSeconds(Random.Range(airplaneSpawnInterval * 0.65f, airplaneSpawnInterval * 1.35f));
+            if (segments.Count <= 1) continue;
+
+            bool fromLeft = Random.value > 0.5f;
+            float y = Random.Range(1.5f, 4.2f);
+            GameObject plane = new GameObject("Flying Airplane");
+            plane.transform.position = new Vector3(fromLeft ? -13f : 13f, y, 0f);
+            plane.transform.localScale = new Vector3(fromLeft ? 1f : -1f, 1f, 1f);
+            SpriteRenderer body = plane.AddComponent<SpriteRenderer>();
+            body.sprite = SharedSquareSprite;
+            body.color = new Color(0.86f, 0.82f, 0.62f);
+            body.sortingOrder = 3;
+            body.transform.localScale = new Vector3(0.8f, 0.16f, 1f);
+            AddPlanePart(plane.transform, "Wings", new Vector3(0f, -0.02f, 0f), new Vector3(0.22f, 0.48f, 1f), new Color(0.56f, 0.66f, 0.78f));
+            AddPlanePart(plane.transform, "Tail", new Vector3(-0.32f, 0.08f, 0f), new Vector3(0.16f, 0.26f, 1f), new Color(0.56f, 0.66f, 0.78f));
+            AirplaneFlight flight = plane.AddComponent<AirplaneFlight>();
+            flight.Initialize(fromLeft ? 1f : -1f, airplaneSpeed, airplaneFireInterval, this);
+        }
+    }
+
+    private void AddPlanePart(Transform parent, string partName, Vector3 localPosition, Vector3 size, Color color)
+    {
+        GameObject part = new GameObject(partName);
+        part.transform.SetParent(parent, false);
+        part.transform.localPosition = localPosition;
+        part.transform.localScale = size;
+        SpriteRenderer renderer = part.AddComponent<SpriteRenderer>();
+        renderer.sprite = SharedSquareSprite;
+        renderer.color = color;
+        renderer.sortingOrder = 4;
+    }
+
+    public void RemoveTailSegment()
+    {
+        if (segments.Count <= 1 || gameOver) return;
+        int tailIndex = segments.Count - 1;
+        Destroy(segments[tailIndex].gameObject);
+        segments.RemoveAt(tailIndex);
+        int jointIndex = joints.Count - 1;
+        if (jointIndex >= 0)
+        {
+            Destroy(joints[jointIndex].gameObject);
+            joints.RemoveAt(jointIndex);
+        }
+
+        if (segments.Count == 1)
+        {
+            gameOver = true;
+            if (movementSource != null) movementSource.Stop();
+        }
+    }
+
+    public Vector2 GetCentipedeTarget()
+    {
+        if (segments.Count == 0) return Vector2.down * 3f;
+        return segments[Random.Range(0, segments.Count)].position;
     }
 
     private static GameObject MakeBlock(string name, Vector2 position, Vector2 size, Color color, int sortingOrder)
