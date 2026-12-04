@@ -43,7 +43,7 @@ public class GameManager : MonoBehaviour
     private readonly List<BuildingState> buildings = new List<BuildingState>();
     private readonly List<Vector3> path = new List<Vector3>();
     private Camera gameCamera;
-    private float groundY = -3.2f;
+    private float groundY = -4f;
     private Rigidbody2D centipedeBody;
     private CircleCollider2D headCollider;
     private readonly RaycastHit2D[] movementHits = new RaycastHit2D[8];
