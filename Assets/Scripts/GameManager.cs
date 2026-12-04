@@ -210,7 +210,35 @@ public class GameManager : MonoBehaviour
         // Apply movement boundaries
         GetScreenBounds(out float left, out float right, out float bottom, out float top);
 
-        next.x = Mathf.Clamp(next.x, left, right);
+        // Wrap the entire centipede around the screen.
+        float wrapOffset = 0f;
+
+        if (next.x > 9f)
+        {
+            wrapOffset = -18f;
+        }
+        else if (next.x < -9f)
+        {
+            wrapOffset = 18f;
+        }
+
+        if (wrapOffset != 0f)
+        {
+            next.x += wrapOffset;
+
+            // Move all segments together so the centipede stays connected.
+            foreach (Transform segment in segments)
+            {
+                segment.position += Vector3.right * wrapOffset;
+            }
+
+            // Shift the stored movement path as well.
+            for (int i = 0; i < path.Count; i++)
+            {
+                path[i] += Vector3.right * wrapOffset;
+            }
+        }
+
         next.y = Mathf.Clamp(next.y, Mathf.Max(groundY - 0.05f, bottom + 0.5f), top - 0.5f);
 
         // Finalize movement
