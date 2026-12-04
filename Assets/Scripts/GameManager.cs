@@ -26,6 +26,7 @@ public class GameManager : MonoBehaviour
     [Min(0.1f)] public float segmentSpacing = 0.55f;
     public float climbSpeed = 5.5f;
     [Min(0.1f)] public float windowDamageRadius = 0.9f;
+    private int facingDirection = 1;
 
     [Header("City")]
     public int buildingCount = 8;
@@ -58,6 +59,10 @@ public class GameManager : MonoBehaviour
     [Min(0.5f)] public float airplaneSpawnInterval = 5f;
     [Min(0.5f)] public float airplaneSpeed = 3f;
     [Min(0.2f)] public float airplaneFireInterval = 1.4f;
+
+    [Header("Punching")]
+    public float basePunchCooldown = 0.5f;
+    private float nextPunchTime;
 
     [Header("Audio")]
     public AudioClip backgroundMusic;
@@ -119,7 +124,20 @@ public class GameManager : MonoBehaviour
                 direction.y += 1f;
         }
 
+        if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame & Time.time >= nextPunchTime)
+        {
+            PunchThroughBuilding();
+
+            float sizeMultiplier = segmentCount / (float)segments.Count;
+            nextPunchTime = Time.time + basePunchCooldown * sizeMultiplier;
+        }
+
         direction = Vector2.ClampMagnitude(direction, 1f);
+
+        if (direction.x > 0.01f)
+            facingDirection = 1;
+        else if (direction.x < -0.01f)
+            facingDirection = -1;
 
         if (movementSource != null)
         {
@@ -673,6 +691,7 @@ public class GameManager : MonoBehaviour
         public BuildingState(GameObject buildingObject) { building = buildingObject; }
         public void AddWindow(SpriteRenderer window) { windows.Add(window); }
         public bool Contains(SpriteRenderer window) { return windows.Contains(window); }
+        public bool IsDestroyed => building == null;
         public bool AllWindowsBlack()
         {
             foreach (SpriteRenderer window in windows)
@@ -694,6 +713,12 @@ public class GameManager : MonoBehaviour
                 if (window != null) UnityEngine.Object.Destroy(window.gameObject);
             if (building != null) UnityEngine.Object.Destroy(building);
         }
+
+        public Bounds GetBounds()
+        {
+            return building.GetComponent<BoxCollider2D>().bounds;
+        }
+
     }
 
     private static Sprite CreateSquareSprite()
@@ -733,5 +758,117 @@ public class GameManager : MonoBehaviour
         right = cameraPosition.x + halfWidth;
         bottom = cameraPosition.y - halfHeight;
         top = cameraPosition.y + halfHeight;
+    }
+
+    private void PunchThroughBuilding()
+    {
+        if (segments.Count == 0) return;
+
+        // Only punch if the head is touching a building.
+        Collider2D[] hits = Physics2D.OverlapCircleAll(
+            centipedeBody.position,
+            headSize * 0.5f
+        );
+
+        bool touchingBuilding = false;
+
+        foreach (Collider2D hit in hits)
+        {
+            if (hit.gameObject.name.StartsWith("Building"))
+            {
+                touchingBuilding = true;
+                break;
+            }
+        }
+
+        if (!touchingBuilding) return;
+
+        Vector2 currentPosition = centipedeBody.position;
+
+        BuildingState targetBuilding = null;
+        Bounds targetBounds = new Bounds();
+        float closestDistance = float.MaxValue;
+
+        foreach (BuildingState building in buildings)
+        {
+            if (building == null || building.IsDestroyed)
+                continue;
+
+            Bounds bounds = building.GetBounds();
+
+            // Only target buildings at the centipede's height.
+            if (currentPosition.y + headSize * 0.5f < bounds.min.y ||
+                currentPosition.y - headSize * 0.5f > bounds.max.y)
+                continue;
+
+            // Find the closest building in the facing direction.
+            if (facingDirection == 1 && bounds.max.x > currentPosition.x)
+            {
+                float distance = Mathf.Max(0f, bounds.min.x - currentPosition.x);
+
+                if (distance < closestDistance)
+                {
+                    closestDistance = distance;
+                    targetBuilding = building;
+                    targetBounds = bounds;
+                }
+            }
+            else if (facingDirection == -1 && bounds.min.x < currentPosition.x)
+            {
+                float distance = Mathf.Max(0f, currentPosition.x - bounds.max.x);
+
+                if (distance < closestDistance)
+                {
+                    closestDistance = distance;
+                    targetBuilding = building;
+                    targetBounds = bounds;
+                }
+            }
+        }
+
+        if (targetBuilding == null) return;
+
+        // Determine where the centipede should end up.
+        float destinationX = facingDirection == 1
+            ? targetBounds.max.x + headSize * 0.5f
+            : targetBounds.min.x - headSize * 0.5f;
+
+        float movementAmount = destinationX - currentPosition.x;
+        Vector3 offset = Vector3.right * movementAmount;
+
+        // Move the entire centipede through the building.
+        foreach (Transform segment in segments)
+        {
+            segment.position += offset;
+        }
+
+        // Move the physics body.
+        centipedeBody.position = new Vector2(destinationX, currentPosition.y);
+        Physics2D.SyncTransforms();
+
+        // Update the stored movement path.
+        for (int i = 0; i < path.Count; i++)
+        {
+            path[i] += offset;
+        }
+
+        // Damage windows near the point where the centipede hit.
+        Vector2 impactPosition = new Vector2(
+            facingDirection == 1 ? targetBounds.min.x : targetBounds.max.x,
+            currentPosition.y
+        );
+
+        targetBuilding.DamageWindowsNear(
+            impactPosition,
+            windowDamageRadius,
+            this
+        );
+
+        // Update the connecting lines.
+        for (int i = 0; i < joints.Count; i++)
+        {
+            joints[i].SetPosition(0, segments[i].position);
+            joints[i].SetPosition(1, segments[i + 1].position);
+        }
     }
 }
