@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Tiny, self-contained first prototype: builds a city and a controllable centipede at runtime.
@@ -9,6 +10,15 @@ using System.Collections;
 /// </summary>
 public class GameManager : MonoBehaviour
 {
+    private static Sprite sharedSquareSprite;
+    public static Sprite SharedSquareSprite
+    {
+        get
+        {
+            if (sharedSquareSprite == null) sharedSquareSprite = CreateSquareSprite();
+            return sharedSquareSprite;
+        }
+    }
     [Header("Centipede")]
     [Min(2)] public int segmentCount = 5;
     [Min(0.1f)] public float headSize = 0.42f;
@@ -43,6 +53,12 @@ public class GameManager : MonoBehaviour
     public float moveDistancePerAction = 0.5f;
     public float climbDistancePerAction = 0.25f;
 
+    [Header("Prototype 3 Airplanes")]
+    public bool enableAirplanes;
+    [Min(0.5f)] public float airplaneSpawnInterval = 5f;
+    [Min(0.5f)] public float airplaneSpeed = 3f;
+    [Min(0.2f)] public float airplaneFireInterval = 1.4f;
+
     [Header("Audio")]
     public AudioClip backgroundMusic;
     public AudioClip centipedeMovingSound;
@@ -56,6 +72,9 @@ public class GameManager : MonoBehaviour
     private float movementTimer;
     private AudioSource musicSource;
     private AudioSource movementSource;
+    private bool gameOver;
+
+    public bool IsGameOver => gameOver;
 
     private void Start()
     {
@@ -63,10 +82,21 @@ public class GameManager : MonoBehaviour
         BuildCamera();
         BuildCentipede();
         StartCoroutine(BuildCity());
+        if (enableAirplanes) StartCoroutine(SpawnAirplanes());
     }
 
     private void Update()
     {
+        if (gameOver)
+        {
+            if (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
+            {
+                if (musicSource != null) musicSource.Stop();
+                SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            }
+            return;
+        }
+
         if (segments.Count == 0) return;
 
         Vector2 direction = Vector2.zero;
@@ -106,6 +136,20 @@ public class GameManager : MonoBehaviour
             movementTimer = 0f;
             PerformMovementAction(direction);
         }
+    }
+
+    private void OnGUI()
+    {
+        if (!gameOver) return;
+
+        GUIStyle style = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            fontSize = Mathf.Max(24, Screen.height / 16),
+            fontStyle = FontStyle.Bold,
+            normal = { textColor = Color.white }
+        };
+        GUI.Label(new Rect(0f, 0f, Screen.width, Screen.height), "Press R to Restart", style);
     }
 
     private void SetupAudio()
@@ -164,8 +208,10 @@ public class GameManager : MonoBehaviour
         );
 
         // Apply movement boundaries
-        next.x = Mathf.Clamp(next.x, -11f, 11f);
-        next.y = Mathf.Clamp(next.y, groundY - 0.05f, 5.7f);
+        GetScreenBounds(out float left, out float right, out float bottom, out float top);
+
+        next.x = Mathf.Clamp(next.x, left, right);
+        next.y = Mathf.Clamp(next.y, Mathf.Max(groundY - 0.05f, bottom + 0.5f), top - 0.5f);
 
         // Finalize movement
         centipedeBody.position = next;
@@ -272,10 +318,30 @@ public class GameManager : MonoBehaviour
 
         for (int i = 0; i < buildingCount; i++)
         {
-            float width = Random.Range(buildingWidthMin, buildingWidthMax);
-            float height = Random.Range(buildingHeightMin, buildingHeightMax);
+            GetScreenBounds(out float left, out float right, out float bottom, out float top);
 
-            float x = -6.4f + i * buildingSpacing;
+            // Calculate the available screen width.
+            float availableWidth = right - left - 0.4f;
+
+            // Divide the screen into building positions.
+            float spacing = availableWidth / buildingCount;
+
+            // Make sure buildings fit inside their allocated space.
+            float width = Mathf.Min(
+                Random.Range(buildingWidthMin, buildingWidthMax),
+                spacing * 0.8f
+            );
+
+            // Position buildings evenly across the screen.
+            float x = left + spacing * (i + 0.5f);
+
+            // Make sure buildings don't extend above the screen.
+            float maxHeight = top - groundY - 0.2f;
+
+            float height = Mathf.Min(
+                Random.Range(buildingHeightMin, buildingHeightMax),
+                maxHeight
+            );
 
             Vector2 buildingPosition = new Vector2(
                 x,
@@ -367,6 +433,7 @@ public class GameManager : MonoBehaviour
                 {
                     PlayLimitedSound(buildingFallSound, buildingSoundDuration);
                     building.Destroy();
+                    AddTailSegment();
                     currentBuildingCount--;
                     if (currentBuildingCount == 0)
                     {
@@ -380,7 +447,13 @@ public class GameManager : MonoBehaviour
 
     private void BuildCentipede()
     {
-        Vector3 start = new Vector3(-8.2f, groundY + 0.45f, 0f);
+        GetScreenBounds(out float left, out float right, out float bottom, out float top);
+
+        float tailOffset = segmentSpacing * (segmentCount - 1);
+        float startX = left + tailOffset + 0.65f;
+
+        Vector3 start = new Vector3(startX, groundY + 0.45f, 0f);
+
         for (int i = 0; i < segmentCount; i++)
         {
             GameObject segment = new GameObject(i == 0 ? "Centipede Head" : "Centipede Segment " + i);
@@ -392,6 +465,12 @@ public class GameManager : MonoBehaviour
             renderer.sortingOrder = 2;
             segments.Add(segment.transform);
             path.Add(segment.transform.position);
+
+            if (i > 0)
+            {
+                CircleCollider2D segmentCollider = segment.AddComponent<CircleCollider2D>();
+                segmentCollider.isTrigger = true;
+            }
 
             if (i == 0)
             {
@@ -420,6 +499,120 @@ public class GameManager : MonoBehaviour
             line.sortingOrder = 1;
             joints.Add(line);
         }
+    }
+
+    private IEnumerator SpawnAirplanes()
+    {
+        while (true)
+        {
+            yield return new WaitForSeconds(Random.Range(airplaneSpawnInterval * 0.65f, airplaneSpawnInterval * 1.35f));
+            if (segments.Count <= 1) continue;
+
+            bool fromLeft = Random.value > 0.5f;
+            float y = Random.Range(1.5f, 4.2f);
+            GameObject plane = new GameObject("Flying Airplane");
+            plane.transform.position = new Vector3(fromLeft ? -13f : 13f, y, 0f);
+            plane.transform.localScale = new Vector3(fromLeft ? 1f : -1f, 1f, 1f);
+            SpriteRenderer body = plane.AddComponent<SpriteRenderer>();
+            body.sprite = SharedSquareSprite;
+            body.color = new Color(0.86f, 0.82f, 0.62f);
+            body.sortingOrder = 3;
+            body.transform.localScale = new Vector3(0.8f, 0.16f, 1f);
+            AddPlanePart(plane.transform, "Wings", new Vector3(0f, -0.02f, 0f), new Vector3(0.22f, 0.48f, 1f), new Color(0.56f, 0.66f, 0.78f));
+            AddPlanePart(plane.transform, "Tail", new Vector3(-0.32f, 0.08f, 0f), new Vector3(0.16f, 0.26f, 1f), new Color(0.56f, 0.66f, 0.78f));
+            AirplaneFlight flight = plane.AddComponent<AirplaneFlight>();
+            flight.Initialize(fromLeft ? 1f : -1f, airplaneSpeed, airplaneFireInterval, this);
+        }
+    }
+
+    private void AddPlanePart(Transform parent, string partName, Vector3 localPosition, Vector3 size, Color color)
+    {
+        GameObject part = new GameObject(partName);
+        part.transform.SetParent(parent, false);
+        part.transform.localPosition = localPosition;
+        part.transform.localScale = size;
+        SpriteRenderer renderer = part.AddComponent<SpriteRenderer>();
+        renderer.sprite = SharedSquareSprite;
+        renderer.color = color;
+        renderer.sortingOrder = 4;
+    }
+
+    private void AddTailSegment()
+    {
+        if (segments.Count == 0) return;
+
+        Transform previousTail = segments[segments.Count - 1];
+
+        Vector3 direction = Vector3.left;
+
+        if (segments.Count > 1)
+        {
+            direction = (previousTail.position -
+                segments[segments.Count - 2].position).normalized;
+
+            if (direction == Vector3.zero)
+                direction = Vector3.left;
+        }
+
+        Vector3 position = previousTail.position + direction * segmentSpacing;
+
+        // Create new segment.
+        GameObject segment = new GameObject("Centipede Segment " + segments.Count);
+        segment.transform.position = position;
+        segment.transform.localScale = Vector3.one * segmentSize;
+
+        SpriteRenderer renderer = segment.AddComponent<SpriteRenderer>();
+        renderer.sprite = CreateCircleSprite();
+        renderer.color = new Color(0.32f, 0.82f, 0.43f);
+        renderer.sortingOrder = 2;
+
+        CircleCollider2D collider = segment.AddComponent<CircleCollider2D>();
+        collider.isTrigger = true;
+
+        segments.Add(segment.transform);
+
+        // Create connection to previous tail.
+        GameObject jointObject = new GameObject("Centipede Link");
+        LineRenderer line = jointObject.AddComponent<LineRenderer>();
+
+        line.positionCount = 2;
+        line.startWidth = 0.16f;
+        line.endWidth = 0.16f;
+        line.material = new Material(Shader.Find("Sprites/Default"));
+        line.startColor = new Color(0.2f, 0.58f, 0.3f);
+        line.endColor = new Color(0.2f, 0.58f, 0.3f);
+        line.sortingOrder = 1;
+
+        line.SetPosition(0, previousTail.position);
+        line.SetPosition(1, segment.transform.position);
+
+        joints.Add(line);
+    }
+
+    public void RemoveTailSegment()
+    {
+        if (segments.Count <= 1 || gameOver) return;
+        int tailIndex = segments.Count - 1;
+        Destroy(segments[tailIndex].gameObject);
+        segments.RemoveAt(tailIndex);
+        int jointIndex = joints.Count - 1;
+        if (jointIndex >= 0)
+        {
+            Destroy(joints[jointIndex].gameObject);
+            joints.RemoveAt(jointIndex);
+        }
+
+        if (segments.Count == 1)
+        {
+            gameOver = true;
+            if (movementSource != null) movementSource.Stop();
+        }
+    }
+
+    public Vector2 GetCentipedeTarget()
+    {
+        if (segments.Count == 0) return Vector2.down * 3f;
+        return segments[Random.Range(0, segments.Count)].position;
     }
 
     private static GameObject MakeBlock(string name, Vector2 position, Vector2 size, Color color, int sortingOrder)
@@ -499,5 +692,18 @@ public class GameManager : MonoBehaviour
         texture.Apply();
         // A 32-pixel circle at 32 PPU has a one-unit diameter before its transform scale is applied.
         return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+    }
+
+    private void GetScreenBounds(out float left, out float right, out float bottom, out float top)
+    {
+        float halfHeight = gameCamera.orthographicSize;
+        float halfWidth = halfHeight * gameCamera.aspect;
+
+        Vector3 cameraPosition = gameCamera.transform.position;
+
+        left = cameraPosition.x - halfWidth;
+        right = cameraPosition.x + halfWidth;
+        bottom = cameraPosition.y - halfHeight;
+        top = cameraPosition.y + halfHeight;
     }
 }
