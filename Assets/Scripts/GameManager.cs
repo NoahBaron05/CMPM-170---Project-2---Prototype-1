@@ -43,6 +43,8 @@ public class GameManager : MonoBehaviour
     private readonly List<LineRenderer> joints = new List<LineRenderer>();
     private readonly List<BuildingState> buildings = new List<BuildingState>();
     private readonly List<Vector3> path = new List<Vector3>();
+    private bool damagingWindowsUnderCentipede;
+    private int pendingTailSegments;
     private Camera gameCamera;
     private float groundY = -4f;
     private Rigidbody2D centipedeBody;
@@ -452,17 +454,29 @@ public class GameManager : MonoBehaviour
 
     private void DamageWindowsUnderCentipede()
     {
-        // Create a copy so changes during iteration don't invalidate the enumerator.
         List<BuildingState> buildingCopy = new List<BuildingState>(buildings);
-
-        foreach (Transform segment in segments)
+        damagingWindowsUnderCentipede = true;
+        try
         {
-            float damageRadius = segment == segments[0] ? windowDamageRadius: windowDamageRadius * 0.88f;
-
-            foreach (BuildingState building in buildingCopy)
+            foreach (Transform segment in segments)
             {
-                building.DamageWindowsNear(segment.position, damageRadius, this);
+                float damageRadius = segment == segments[0] ? windowDamageRadius : windowDamageRadius * 0.88f;
+
+                foreach (BuildingState building in buildingCopy)
+                {
+                    building.DamageWindowsNear(segment.position, damageRadius, this);
+                }
             }
+        }
+        finally
+        {
+            damagingWindowsUnderCentipede = false;
+        }
+
+        while (pendingTailSegments > 0)
+        {
+            pendingTailSegments--;
+            AddTailSegment();
         }
     }
 
@@ -479,7 +493,10 @@ public class GameManager : MonoBehaviour
                 {
                     PlayLimitedSound(buildingFallSound, buildingSoundDuration);
                     building.Destroy();
-                    AddTailSegment();
+                    if (damagingWindowsUnderCentipede)
+                        pendingTailSegments++;
+                    else
+                        AddTailSegment();
                     currentBuildingCount--;
                     if (currentBuildingCount == 0)
                     {
